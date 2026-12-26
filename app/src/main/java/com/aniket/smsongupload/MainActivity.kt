@@ -8,33 +8,54 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.AppCompatButton
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 
 class MainActivity : AppCompatActivity() {
 
     private var isDesktopMode = true
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private lateinit var mainWebView: WebView
+
+    // Passkey Authentication variables
+    private lateinit var authOverlay: FrameLayout
+    private lateinit var authStatusText: TextView
+    private val passkeyApiUrl =
+        "https://script.google.com/macros/s/AKfycbzFLTbDAm3yi7VCQ7c1S73XS9ziJ0RH-Ylw0A93m-ivIUOKs6g3J2wSa8RPozaHBDd7/exec"
+    private val whatsappNumber = "916201252559"
 
     // Floating Keyboard se aane wali asli keys (Space, Enter, Arrows) ko WebView mein bhejne ke liye
     private val keyReceiver = object : BroadcastReceiver() {
@@ -121,6 +142,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openWhatsAppSupport(customMsg: String = "") {
+        try {
+            val url = if (customMsg.isNotEmpty()) {
+                "https://wa.me/$whatsappNumber?text=${URLEncoder.encode(customMsg, "UTF-8")}"
+            } else {
+                "https://wa.me/$whatsappNumber"
+            }
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            Toast.makeText(this, "WhatsApp open nahi ho paya", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -156,12 +190,13 @@ class MainActivity : AppCompatActivity() {
             ws.allowContentAccess = true
             ws.useWideViewPort = true
             ws.loadWithOverviewMode = true
+            ws.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             // Zoom IN / Zoom OUT
             ws.setSupportZoom(true)
             ws.builtInZoomControls = true
             ws.displayZoomControls = false
             ws.javaScriptCanOpenWindowsAutomatically = true
-            ws.setSupportMultipleWindows(true)
+            ws.setSupportMultipleWindows(false)
             ws.userAgentString = if (isDesktopMode) desktopUA else mobileUA
             // Desktop mode mein page ko phone screen par full fit karne ke liye
             webView.setInitialScale(if (isDesktopMode) 30 else 0)
@@ -179,6 +214,17 @@ class MainActivity : AppCompatActivity() {
                 view: WebView?,
                 request: WebResourceRequest?
             ): Boolean {
+                val url = request?.url?.toString() ?: return false
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    view?.loadUrl(url)
+                    return true
+                }
+                if (url.startsWith("whatsapp://") || url.startsWith("https://wa.me/")) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    } catch (_: Exception) {}
+                    return true
+                }
                 return false
             }
 
@@ -232,14 +278,6 @@ class MainActivity : AppCompatActivity() {
                     false
                 }
             }
-        }
-
-        fun openWhatsAppSupport() {
-            val intent = Intent(
-                Intent.ACTION_VIEW,
-                Uri.parse("https://wa.me/916201252559")
-            )
-            startActivity(intent)
         }
 
         fun showCustomMenu() {
@@ -342,6 +380,222 @@ class MainActivity : AppCompatActivity() {
         btnMenu.setOnClickListener {
             showCustomMenu()
         }
+
+        // --- Passkey Authentication Overlay (Existing layout ke upar add kiya) ---
+        authOverlay = buildAuthOverlay()
+        addContentView(
+            authOverlay,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        val prefs = getSharedPreferences("sm_auth", Context.MODE_PRIVATE)
+        val savedKey = prefs.getString("passkey", null)
+        if (!savedKey.isNullOrEmpty()) {
+            verifyPasskey(savedKey, isAutoCheck = true)
+        }
+    }
+
+    private fun buildAuthOverlay(): FrameLayout {
+        val overlay = FrameLayout(this).apply {
+            isClickable = true
+            isFocusable = true
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    Color.parseColor("#0B0F1A"),
+                    Color.parseColor("#111C35"),
+                    Color.parseColor("#1E1233")
+                )
+            )
+        }
+
+        // Top-right corner Swastik sign
+        val swastikCorner = TextView(this).apply {
+            text = "卐"
+            textSize = 26f
+            setTextColor(Color.parseColor("#FACC15"))
+            setPadding(36, 40, 36, 20)
+            setShadowLayer(12f, 0f, 0f, Color.parseColor("#F59E0B"))
+        }
+        val swastikParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END
+        )
+        overlay.addView(swastikCorner, swastikParams)
+
+        // Center Card
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(56, 60, 56, 56)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#D9162036"))
+                cornerRadius = 48f
+                setStroke(3, Color.parseColor("#38BDF8"))
+            }
+        }
+
+        val title = TextView(this).apply {
+            text = "SM Song Upload"
+            textSize = 24f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F8FAFC"))
+        }
+
+        val subtitle = TextView(this).apply {
+            text = "Passkey Authentication"
+            textSize = 14f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, 8, 0, 36)
+        }
+
+        val inputKey = EditText(this).apply {
+            hint = "Enter your passkey (e.g. ANIKET-01)"
+            setHintTextColor(Color.parseColor("#64748B"))
+            setTextColor(Color.WHITE)
+            setSingleLine(true)
+            setPadding(36, 32, 36, 32)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0F172A"))
+                cornerRadius = 28f
+                setStroke(2, Color.parseColor("#475569"))
+            }
+        }
+
+        authStatusText = TextView(this).apply {
+            text = ""
+            textSize = 13f
+            setTextColor(Color.parseColor("#F87171"))
+            gravity = Gravity.CENTER
+            setPadding(0, 20, 0, 12)
+        }
+
+        val btnVerify = Button(this).apply {
+            text = "Verify & Unlock"
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            isAllCaps = false
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#10B981"), Color.parseColor("#059669"))
+            ).apply { cornerRadius = 28f }
+            setOnClickListener {
+                val key = inputKey.text.toString().trim()
+                if (key.isEmpty()) {
+                    authStatusText.text = "Pehle apni passkey daalo!"
+                } else {
+                    verifyPasskey(key, isAutoCheck = false)
+                }
+            }
+        }
+
+        val btnContactWa = Button(this).apply {
+            text = "Contact us via WhatsApp"
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            isAllCaps = false
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#25D366"))
+                cornerRadius = 28f
+            }
+            setOnClickListener {
+                openWhatsAppSupport("Hello Aniket, mujhe SM Song Upload App ki passkey chahiye.")
+            }
+        }
+
+        val credit = TextView(this).apply {
+            text = "Created by Aniket"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#FACC15"))
+            setPadding(0, 36, 0, 0)
+        }
+
+        val fullWidth = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = 24 }
+
+        card.addView(title)
+        card.addView(subtitle)
+        card.addView(
+            inputKey,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        card.addView(authStatusText)
+        card.addView(btnVerify, fullWidth)
+        card.addView(btnContactWa, fullWidth)
+        card.addView(credit)
+
+        val cardParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER
+        ).apply {
+            leftMargin = 64
+            rightMargin = 64
+        }
+        overlay.addView(card, cardParams)
+
+        return overlay
+    }
+
+    private fun verifyPasskey(key: String, isAutoCheck: Boolean) {
+        authStatusText.setTextColor(Color.parseColor("#38BDF8"))
+        authStatusText.text = "Checking passkey..."
+
+        Thread {
+            try {
+                val encoded = URLEncoder.encode(key, "UTF-8")
+                val url = URL("$passkeyApiUrl?key=$encoded")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.requestMethod = "GET"
+                conn.instanceFollowRedirects = true
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
+
+                val reader = BufferedReader(InputStreamReader(conn.inputStream))
+                val response = reader.readText()
+                reader.close()
+
+                val json = JSONObject(response)
+                val ok = json.optBoolean("ok", false)
+
+                runOnUiThread {
+                    if (ok) {
+                        val user = json.optString("user", "User")
+                        getSharedPreferences("sm_auth", Context.MODE_PRIVATE)
+                            .edit()
+                            .putString("passkey", key)
+                            .apply()
+
+                        authStatusText.setTextColor(Color.parseColor("#10B981"))
+                        authStatusText.text = "Welcome, $user!"
+                        authOverlay.visibility = View.GONE
+                        Toast.makeText(this, "Verified! Welcome, $user", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val msg = json.optString("msg", "Invalid passkey!")
+                        authStatusText.setTextColor(Color.parseColor("#F87171"))
+                        authStatusText.text = msg
+                        if (isAutoCheck) {
+                            authOverlay.visibility = View.VISIBLE
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    authStatusText.setTextColor(Color.parseColor("#F87171"))
+                    authStatusText.text = "Network error! Internet check karo."
+                }
+            }
+        }.start()
     }
 
     override fun onDestroy() {
