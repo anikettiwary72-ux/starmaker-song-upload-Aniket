@@ -51,11 +51,11 @@ class MainActivity : AppCompatActivity() {
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private lateinit var mainWebView: WebView
 
-    // Passkey Authentication variables
+    // Passkey Authentication variables (Naya Device-Lock URL updated)
     private lateinit var authOverlay: FrameLayout
     private lateinit var authStatusText: TextView
     private val passkeyApiUrl =
-        "https://script.google.com/macros/s/AKfycbzFLTbDAm3yi7VCQ7c1S73XS9ziJ0RH-Ylw0A93m-ivIUOKs6g3J2wSa8RPozaHBDd7/exec"
+        "https://script.google.com/macros/s/AKfycbz7EBCR7A4yz77ajshsA8LxMQkmvDQInKhfNixIgZ1pm0rZqlXNmhBEu1iqaIDgVIer/exec"
     private val starMakerLoginUrl = "https://www.starmakerstudios.com/en"
     private val starMakerUploadUrl = "https://www.starmakerstudios.com/tune/upload"
     private val whatsappNumber = "916201252559"
@@ -618,8 +618,12 @@ class MainActivity : AppCompatActivity() {
 
         Thread {
             try {
+                // 1 Passkey = 1 Device lock ke liye phone ka unique ID
+                val deviceId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
                 val encoded = URLEncoder.encode(key, "UTF-8")
-                val url = URL("$passkeyApiUrl?key=$encoded")
+                val encodedDevice = URLEncoder.encode(deviceId, "UTF-8")
+                val url = URL("$passkeyApiUrl?key=$encoded&device=$encodedDevice")
+
                 val conn = url.openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
                 conn.instanceFollowRedirects = true
