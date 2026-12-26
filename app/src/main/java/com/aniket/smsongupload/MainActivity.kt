@@ -14,6 +14,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Message
 import android.provider.Settings
 import android.view.Gravity
 import android.view.KeyEvent
@@ -195,8 +196,9 @@ class MainActivity : AppCompatActivity() {
             ws.setSupportZoom(true)
             ws.builtInZoomControls = true
             ws.displayZoomControls = false
+            // Popups aur Login redirects ke liye zaroori
             ws.javaScriptCanOpenWindowsAutomatically = true
-            ws.setSupportMultipleWindows(false)
+            ws.setSupportMultipleWindows(true)
             ws.userAgentString = if (isDesktopMode) desktopUA else mobileUA
             // Desktop mode mein page ko phone screen par full fit karne ke liye
             webView.setInitialScale(if (isDesktopMode) 30 else 0)
@@ -215,16 +217,13 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): Boolean {
                 val url = request?.url?.toString() ?: return false
-                if (url.startsWith("http://") || url.startsWith("https://")) {
-                    view?.loadUrl(url)
-                    return true
-                }
                 if (url.startsWith("whatsapp://") || url.startsWith("https://wa.me/")) {
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                     } catch (_: Exception) {}
                     return true
                 }
+                // HTTP/HTTPS links WebView ko khud handle karne do (OAuth/Login redirects ke liye)
                 return false
             }
 
@@ -251,8 +250,33 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // WebView se Select File / Cover Photo dabane par phone ka file manager khulega
+        // WebView se Select File / Cover Photo aur Login popup window dono handle honge
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                val newWebView = WebView(this@MainActivity)
+                newWebView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        v: WebView?,
+                        request: WebResourceRequest?
+                    ): Boolean {
+                        val url = request?.url?.toString()
+                        if (!url.isNullOrEmpty()) {
+                            mainWebView.loadUrl(url)
+                        }
+                        return true
+                    }
+                }
+                val transport = resultMsg?.obj as? WebView.WebViewTransport
+                transport?.webView = newWebView
+                resultMsg?.sendToTarget()
+                return true
+            }
+
             override fun onShowFileChooser(
                 webView: WebView?,
                 filePathCallback: ValueCallback<Array<Uri>>?,
