@@ -56,7 +56,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var authStatusText: TextView
     private val passkeyApiUrl =
         "https://script.google.com/macros/s/AKfycbzFLTbDAm3yi7VCQ7c1S73XS9ziJ0RH-Ylw0A93m-ivIUOKs6g3J2wSa8RPozaHBDd7/exec"
+    private val starMakerLoginUrl = "https://www.starmakerstudios.com/en"
+    private val starMakerUploadUrl = "https://www.starmakerstudios.com/tune/upload"
     private val whatsappNumber = "916201252559"
+
+    // Check karta hai ki user StarMaker mein pehle se logged-in hai ya nahi
+    private fun isStarMakerLoggedIn(): Boolean {
+        val prefs = getSharedPreferences("sm_auth", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("sm_logged_in", false)) return true
+
+        val cookies = CookieManager.getInstance().getCookie("https://www.starmakerstudios.com") ?: ""
+        return cookies.contains("token", ignoreCase = true) ||
+            cookies.contains("session", ignoreCase = true) ||
+            cookies.contains("uid", ignoreCase = true) ||
+            cookies.contains("user", ignoreCase = true)
+    }
 
     // Floating Keyboard se aane wali asli keys (Space, Enter, Arrows) ko WebView mein bhejne ke liye
     private val keyReceiver = object : BroadcastReceiver() {
@@ -177,6 +191,9 @@ class MainActivity : AppCompatActivity() {
         val btnMenu = findViewById<Button>(R.id.btnMenu)
         val tvFooterSupport = findViewById<TextView>(R.id.tvFooterSupport)
 
+        // Left side wala Login button hata diya (sirf Upload page button rahega)
+        btnLogin.visibility = View.GONE
+
         val desktopUA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         val mobileUA =
@@ -192,15 +209,12 @@ class MainActivity : AppCompatActivity() {
             ws.useWideViewPort = true
             ws.loadWithOverviewMode = true
             ws.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            // Zoom IN / Zoom OUT
             ws.setSupportZoom(true)
             ws.builtInZoomControls = true
             ws.displayZoomControls = false
-            // Popups aur Login redirects ke liye zaroori
             ws.javaScriptCanOpenWindowsAutomatically = true
             ws.setSupportMultipleWindows(true)
             ws.userAgentString = if (isDesktopMode) desktopUA else mobileUA
-            // Desktop mode mein page ko phone screen par full fit karne ke liye
             webView.setInitialScale(if (isDesktopMode) 30 else 0)
         }
 
@@ -223,14 +237,20 @@ class MainActivity : AppCompatActivity() {
                     } catch (_: Exception) {}
                     return true
                 }
-                // HTTP/HTTPS links WebView ko khud handle karne do (OAuth/Login redirects ke liye)
                 return false
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                // Agar user login karke upload page par pahunch gaya hai to login status save kar lo
+                if (!url.isNullOrEmpty() && url.contains("/tune/upload")) {
+                    getSharedPreferences("sm_auth", Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean("sm_logged_in", true)
+                        .apply()
+                }
+
                 if (isDesktopMode) {
-                    // Viewport ko auto-fit karega taaki left/right ka hissa na kate
                     view?.evaluateJavascript(
                         """
                         (function() {
@@ -250,7 +270,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // WebView se Select File / Cover Photo aur Login popup window dono handle honge
+        // Login popup window aur File Picker dono handle honge
         webView.webChromeClient = object : WebChromeClient() {
             override fun onCreateWindow(
                 view: WebView?,
@@ -282,6 +302,17 @@ class MainActivity : AppCompatActivity() {
                 filePathCallback: ValueCallback<Array<Uri>>?,
                 fileChooserParams: FileChooserParams?
             ): Boolean {
+                // Song upload karne se pehle check: login nahi hai to pehle login page bhejo
+                if (!isStarMakerLoggedIn()) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Pehle StarMaker mein login karo, phir song upload karna!",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    mainWebView.loadUrl(starMakerLoginUrl)
+                    return false
+                }
+
                 this@MainActivity.filePathCallback?.onReceiveValue(null)
                 this@MainActivity.filePathCallback = filePathCallback
 
@@ -360,22 +391,32 @@ class MainActivity : AppCompatActivity() {
             dialog.show()
         }
 
-        // Default page load (Desktop Mode ON)
-        webView.loadUrl("https://www.starmakerstudios.com/en")
-
-        btnLogin.setOnClickListener {
-            webView.loadUrl("https://www.starmakerstudios.com/en")
+        // Default page: login hai to Upload, warna pehle StarMaker Login page
+        if (isStarMakerLoggedIn()) {
+            webView.loadUrl(starMakerUploadUrl)
+        } else {
+            webView.loadUrl(starMakerLoginUrl)
         }
 
+        // Upload button tap karne par pehle StarMaker login check
         btnUpload.setOnClickListener {
-            webView.loadUrl("https://www.starmakerstudios.com/tune/upload")
+            if (!isStarMakerLoggedIn()) {
+                Toast.makeText(
+                    this,
+                    "Pehle StarMaker mein login karo, phir upload khulega!",
+                    Toast.LENGTH_LONG
+                ).show()
+                webView.loadUrl(starMakerLoginUrl)
+            } else {
+                webView.loadUrl(starMakerUploadUrl)
+            }
         }
 
         btnRefresh.setOnClickListener {
             webView.reload()
         }
 
-        // Floating PC Keys (Overlay Permission check + Service Start)
+        // Floating PC Keys
         btnPcKeys.setOnClickListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
                 !Settings.canDrawOverlays(this)
@@ -405,7 +446,7 @@ class MainActivity : AppCompatActivity() {
             showCustomMenu()
         }
 
-        // --- Passkey Authentication Overlay (Existing layout ke upar add kiya) ---
+        // --- Passkey Authentication Overlay ---
         authOverlay = buildAuthOverlay()
         addContentView(
             authOverlay,
