@@ -30,7 +30,7 @@ class MainActivity : AppCompatActivity() {
     private var isDesktopMode = true
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
 
-    // WebView ke Select File / Upload button se phone ka file manager kholne ke liye
+    // Web page par Select File / Music / Photo tap karne par phone ka file manager khulega
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -137,6 +137,8 @@ class MainActivity : AppCompatActivity() {
             ws.javaScriptCanOpenWindowsAutomatically = true
             ws.setSupportMultipleWindows(true)
             ws.userAgentString = if (isDesktopMode) desktopUA else mobileUA
+            // Desktop mode mein page ko phone screen par full fit karne ke liye
+            webView.setInitialScale(if (isDesktopMode) 30 else 0)
         }
 
         applyWebMode()
@@ -153,9 +155,31 @@ class MainActivity : AppCompatActivity() {
             ): Boolean {
                 return false
             }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (isDesktopMode) {
+                    // Viewport ko auto-fit karega taaki left/right ka hissa na kate
+                    view?.evaluateJavascript(
+                        """
+                        (function() {
+                            var meta = document.querySelector('meta[name="viewport"]');
+                            if (!meta) {
+                                meta = document.createElement('meta');
+                                meta.name = 'viewport';
+                                document.getElementsByTagName('head')[0].appendChild(meta);
+                            }
+                            meta.setAttribute('content', 'width=1280, initial-scale=0.32, maximum-scale=3.0, user-scalable=yes');
+                            window.scrollTo(0, 0);
+                        })();
+                        """.trimIndent(),
+                        null
+                    )
+                }
+            }
         }
 
-        // Web page par Select File dabane par phone ka file manager khulega
+        // WebView se Select File / Cover Photo dabane par phone ka file manager khulega
         webView.webChromeClient = object : WebChromeClient() {
             override fun onShowFileChooser(
                 webView: WebView?,
