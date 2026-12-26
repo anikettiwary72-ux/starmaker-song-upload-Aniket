@@ -2,13 +2,18 @@ package com.aniket.smsongupload
 
 import android.Manifest
 import android.app.Dialog
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.Window
 import android.webkit.CookieManager
@@ -29,6 +34,18 @@ class MainActivity : AppCompatActivity() {
 
     private var isDesktopMode = true
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private lateinit var mainWebView: WebView
+
+    // Floating Keyboard se aane wali asli keys (Space, Enter, Arrows) ko WebView mein bhejne ke liye
+    private val keyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val keyCode = intent?.getIntExtra("keyCode", -1) ?: -1
+            if (keyCode != -1 && ::mainWebView.isInitialized) {
+                mainWebView.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                mainWebView.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            }
+        }
+    }
 
     // Web page par Select File / Music / Photo tap karne par phone ka file manager khulega
     private val fileChooserLauncher = registerForActivityResult(
@@ -109,6 +126,15 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         val webView = findViewById<WebView>(R.id.webView)
+        mainWebView = webView
+
+        val filter = IntentFilter("com.aniket.smsongupload.KEY_PRESS")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(keyReceiver, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(keyReceiver, filter)
+        }
+
         val btnLogin = findViewById<Button>(R.id.btnLogin)
         val btnUpload = findViewById<Button>(R.id.btnUpload)
         val btnPcKeys = findViewById<Button>(R.id.btnPcKeys)
@@ -287,8 +313,26 @@ class MainActivity : AppCompatActivity() {
             webView.reload()
         }
 
+        // Floating PC Keys (Overlay Permission check + Service Start)
         btnPcKeys.setOnClickListener {
-            Toast.makeText(this, "PC Keys clicked", Toast.LENGTH_SHORT).show()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                !Settings.canDrawOverlays(this)
+            ) {
+                val overlayIntent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+                startActivity(overlayIntent)
+                Toast.makeText(
+                    this,
+                    "Pehle 'Display over other apps' permission allow karo",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                val serviceIntent = Intent(this, FloatingKeyboardService::class.java)
+                startService(serviceIntent)
+                Toast.makeText(this, "SM PC Keys ON", Toast.LENGTH_SHORT).show()
+            }
         }
 
         tvFooterSupport.setOnClickListener {
@@ -297,6 +341,14 @@ class MainActivity : AppCompatActivity() {
 
         btnMenu.setOnClickListener {
             showCustomMenu()
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        try {
+            unregisterReceiver(keyReceiver)
+        } catch (e: Exception) {
         }
     }
 }
